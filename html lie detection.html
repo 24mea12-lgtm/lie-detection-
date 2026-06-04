@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lie Detection Verdict</title>
+  <style>
+    :root {
+      --truth: #4ade80;
+      --lie: #fb7185;
+      --suspect: #facc15;
+      --foreground: #f8fafc;
+      --background: #0f172a;
+      --muted-foreground: #cbd5e1;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: Inter, system-ui, sans-serif;
+      color: var(--foreground);
+      background: radial-gradient(circle at top left, rgba(34, 197, 94, 0.18), transparent 25%),
+                  radial-gradient(circle at bottom right, rgba(248, 113, 113, 0.18), transparent 22%),
+                  var(--background);
+    }
+    .glass {
+      background: rgba(15, 23, 42, 0.88);
+      border: 1px solid rgba(148, 163, 184, 0.18);
+      box-shadow: 0 35px 80px rgba(15, 23, 42, 0.45);
+      backdrop-filter: blur(20px);
+    }
+    .rounded-2xl { border-radius: 32px; }
+    .rounded-xl { border-radius: 20px; }
+    .p-5 { padding: 24px; }
+    .relative { position: relative; }
+    .overflow-hidden { overflow: hidden; }
+    .flex { display: flex; }
+    .items-center { align-items: center; }
+    .justify-center { justify-content: center; }
+    .gap-4 { gap: 16px; }
+    .w-14 { width: 56px; }
+    .h-14 { height: 56px; }
+    .font-bold { font-weight: 700; }
+    .text-xs { font-size: 0.75rem; }
+    .text-xl { font-size: 1.25rem; }
+    .tracking-widest { letter-spacing: 0.18em; }
+    .text-muted-foreground { color: var(--muted-foreground); }
+    .text-foreground { color: var(--foreground); }
+    .font-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, Liberation Mono, Courier New, monospace; }
+    .button-row { display: flex; gap: 12px; margin-top: 24px; }
+    button {
+      border: none;
+      border-radius: 999px;
+      padding: 12px 20px;
+      font-size: 0.95rem;
+      cursor: pointer;
+      font-weight: 700;
+      color: #0f172a;
+      background: #f8fafc;
+      transition: transform 0.15s ease;
+    }
+    button:hover { transform: translateY(-2px); }
+    .button-secondary { background: #cbd5e1; }
+    @keyframes pulse-glow {
+      0%, 100% { opacity: 0.7; transform: scale(1); }
+      50% { opacity: 1; transform: scale(1.05); }
+    }
+    .animate-pulse-glow { animation: pulse-glow 2s ease-in-out infinite; }
+  </style>
+</head>
+<body>
+  <div>
+    <div id="verdict-alert-container" role="status" aria-live="polite"></div>
+    <div class="button-row">
+      <button id="truthButton" type="button">Show Truth</button>
+      <button id="lieButton" type="button">Show Lie</button>
+      <button id="suspectButton" type="button">Show Suspect</button>
+      <button id="clearButton" type="button" class="button-secondary">Clear</button>
+    </div>
+  </div>
+
+  <script>
+    const CFG = {
+      truth: { label: "TRUTH DETECTED", icon: "✔️", color: "var(--truth)", freq: 660 },
+      lie: { label: "DECEPTION DETECTED", icon: "✖️", color: "var(--lie)", freq: 220 },
+      suspect: { label: "UNCERTAIN / SUSPICIOUS", icon: "⚠️", color: "var(--suspect)", freq: 440 },
+    };
+
+    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+    let audioContext = null;
+    let activeOscillator = null;
+
+    function getAudioContext() {
+      if (!AudioContextClass) return null;
+      if (!audioContext) {
+        audioContext = new AudioContextClass();
+      }
+      if (audioContext.state === 'suspended') {
+        audioContext.resume().catch(() => {});
+      }
+      return audioContext;
+    }
+
+    function stopActiveTone() {
+      if (activeOscillator) {
+        try {
+          activeOscillator.stop();
+        } catch (e) {
+          // ignore already stopped oscillator
+        }
+        activeOscillator = null;
+      }
+    }
+
+    function playVerdictTone(verdict) {
+      if (!verdict || !CFG[verdict]) return;
+      const ctx = getAudioContext();
+      if (!ctx) return;
+      stopActiveTone();
+
+      try {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.frequency.value = CFG[verdict].freq;
+        osc.type = "sine";
+        gain.gain.setValueAtTime(0.0001, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.2, ctx.currentTime + 0.05);
+        gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.6);
+        osc.connect(gain).connect(ctx.destination);
+        osc.start();
+        osc.stop(ctx.currentTime + 0.6);
+        activeOscillator = osc;
+        setTimeout(() => {
+          if (activeOscillator === osc) {
+            activeOscillator = null;
+          }
+        }, 800);
+      } catch (e) {
+        console.warn("Audio playback is unavailable", e);
+      }
+    }
+
+    function createVerdictElement({ verdict, confidence }) {
+      if (!CFG[verdict]) return null;
+      const c = CFG[verdict];
+
+      const card = document.createElement('div');
+      card.className = 'glass rounded-2xl p-5 relative overflow-hidden';
+      card.style.boxShadow = `0 0 60px ${c.color}40, inset 0 0 0 1px ${c.color}60`;
+
+      const backdrop = document.createElement('div');
+      backdrop.className = 'absolute inset-0 opacity-10';
+      backdrop.style.background = `radial-gradient(circle at 50% 50%, ${c.color}, transparent)`;
+      card.appendChild(backdrop);
+
+      const row = document.createElement('div');
+      row.className = 'relative flex items-center gap-4';
+
+      const iconWrapper = document.createElement('div');
+      iconWrapper.className = 'w-14 h-14 rounded-xl flex items-center justify-center animate-pulse-glow';
+      iconWrapper.style.background = `${c.color}30`;
+      iconWrapper.style.color = c.color;
+      const icon = document.createElement('span');
+      icon.style.fontSize = '32px';
+      icon.textContent = c.icon;
+      iconWrapper.appendChild(icon);
+
+      const content = document.createElement('div');
+      content.className = 'flex-1';
+      const label = document.createElement('div');
+      label.className = 'text-xs uppercase tracking-widest text-muted-foreground';
+      label.textContent = 'Final Verdict';
+      const title = document.createElement('div');
+      title.className = 'text-xl font-bold';
+      title.style.color = c.color;
+      title.textContent = c.label;
+      const detail = document.createElement('div');
+      detail.className = 'text-xs text-muted-foreground mt-1';
+      detail.innerHTML = `Confidence: <span class="font-mono font-bold text-foreground">${confidence}%</span>`;
+
+      content.appendChild(label);
+      content.appendChild(title);
+      content.appendChild(detail);
+      row.appendChild(iconWrapper);
+      row.appendChild(content);
+      card.appendChild(row);
+
+      return card;
+    }
+
+    function renderVerdictAlert({ verdict, confidence }) {
+      const container = document.getElementById('verdict-alert-container');
+      if (!container) return;
+      container.textContent = '';
+      if (!verdict || !CFG[verdict]) return;
+
+      playVerdictTone(verdict);
+      const verdictCard = createVerdictElement({ verdict, confidence });
+      if (verdictCard) {
+        container.appendChild(verdictCard);
+      }
+    }
+
+    const buttonActions = [
+      { id: 'truthButton', verdict: 'truth', confidence: 96 },
+      { id: 'lieButton', verdict: 'lie', confidence: 82 },
+      { id: 'suspectButton', verdict: 'suspect', confidence: 54 },
+      { id: 'clearButton', verdict: null, confidence: 0 },
+    ];
+
+    buttonActions.forEach(({ id, verdict, confidence }) => {
+      const button = document.getElementById(id);
+      if (!button) return;
+      button.addEventListener('click', () => renderVerdictAlert({ verdict, confidence }));
+    });
+
+    renderVerdictAlert({ verdict: null, confidence: 0 });
+  </script>
+</body>
+</html>
+
